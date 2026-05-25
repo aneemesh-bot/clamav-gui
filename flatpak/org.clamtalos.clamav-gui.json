@@ -1,0 +1,56 @@
+{
+  "app-id": "org.clamtalos.clamav-gui",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "47",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "command": "clamav-gui",
+
+  "finish-args": [
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+
+    "--filesystem=host:ro",
+    "--filesystem=xdg-config/clamav-gui:create",
+
+    "--system-talk-name=org.clamtalos.ClamAvOrchestrator",
+    "--talk-name=org.freedesktop.Notifications",
+    "--talk-name=org.freedesktop.portal.Desktop",
+    "--talk-name=org.freedesktop.portal.FileChooser",
+    "--talk-name=org.freedesktop.portal.Background"
+  ],
+
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/clamav-gui/cargo"
+    }
+  },
+
+  "modules": [
+    {
+      "name": "clamav-gui",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo --offline fetch --manifest-path Cargo.toml --verbose",
+        "cargo --offline build --release --manifest-path Cargo.toml",
+        "install -Dm755 target/release/clamav-gui /app/bin/clamav-gui",
+        "install -Dm644 flatpak/org.clamtalos.clamav-gui.desktop /app/share/applications/org.clamtalos.clamav-gui.desktop",
+        "install -Dm644 flatpak/org.clamtalos.clamav-gui.metainfo.xml /app/share/metainfo/org.clamtalos.clamav-gui.metainfo.xml"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": ".."
+        },
+        {
+          "type": "file",
+          "path": "cargo-sources.json",
+          "dest": "cargo/",
+          "dest-filename": "config"
+        }
+      ]
+    }
+  ]
+}
