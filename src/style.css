@@ -1,0 +1,46 @@
+/* Sidebar */
+.sidebar-list {
+    background: @sidebar_bg_color;
+    border-right: 1px solid @borders;
+}
+
+.sidebar-list row {
+    padding: 2px 0;
+    border-radius: 6px;
+    margin: 2px 6px;
+}
+
+.sidebar-list row:selected {
+    background: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+.nav-label {
+    font-size: 0.9em;
+}
+
+/* Status badges */
+.status-ok {
+    color: #33d17a;
+}
+
+.status-warn {
+    color: #e5a50a;
+}
+
+.status-error {
+    color: #e01b24;
+}
+
+/* Scan progress */
+.scan-log {
+    font-family: monospace;
+    font-size: 0.85em;
+}
+
+/* Card-style sections */
+.card {
+    border-radius: 12px;
+    padding: 16px;
+    background: @card_bg_color;
+}
