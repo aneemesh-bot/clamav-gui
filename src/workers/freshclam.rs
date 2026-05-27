@@ -17,7 +17,16 @@ pub async fn run<F>(on_event: F)
 where
     F: Fn(Event) + Send + 'static,
 {
-    let mut child = match Command::new("freshclam")
+    // Stop the freshclam daemon (if running) so the one-shot run isn't blocked
+    // by the PID file, then restart the daemon after the update completes.
+    let mut child = match Command::new("pkexec")
+        .args([
+            "sh", "-c",
+            "systemctl stop clamav-freshclam 2>/dev/null; \
+             freshclam; STATUS=$?; \
+             systemctl start clamav-freshclam 2>/dev/null; \
+             exit $STATUS",
+        ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -60,8 +69,17 @@ where
     }
 
     match child.wait().await {
-        Ok(s) if s.success() => on_event(Event::Done),
-        Ok(s) => on_event(Event::Failed(format!("freshclam exited with {s}"))),
+        // 0 = updated, 1 = already up-to-date; both are successful outcomes
+        Ok(s) if matches!(s.code(), Some(0) | Some(1)) => on_event(Event::Done),
+        Ok(s) => {
+            let code = s.code().unwrap_or(-1);
+            let msg = match code {
+                126 => "Authentication cancelled".into(),
+                127 => "Not authorised (pkexec)".into(),
+                _ => format!("freshclam exited with error code {code}"),
+            };
+            on_event(Event::Failed(msg))
+        }
         Err(e) => on_event(Event::Failed(e.to_string())),
     }
 }

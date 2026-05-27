@@ -1,5 +1,9 @@
+pub mod config_writer;
 pub mod freshclam;
+pub mod last_scan;
+pub mod quarantine;
 pub mod scanner;
+pub mod scheduler;
 pub mod service_control;
 pub mod setup;
 pub mod status;

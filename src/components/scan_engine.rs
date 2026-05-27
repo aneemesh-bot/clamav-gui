@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub enum ScanType {
     /// Home directory + common execution paths
     Quick,
+    /// Quick scan with a user-configured subset of paths
+    QuickWith(Vec<PathBuf>),
     /// Entire filesystem (/)
     Full,
     /// User-supplied path
@@ -49,19 +51,21 @@ pub fn quick_scan_paths() -> Vec<PathBuf> {
 }
 
 /// Build the clamdscan argument list for a given scan type.
-///
-/// Uses `--multiscan` for parallel threads and `--fdpass` to avoid
-/// permission issues when clamd runs as a different user.
 pub fn build_clamdscan_args(scan_type: &ScanType) -> Vec<String> {
     let mut args = vec![
         "--multiscan".into(),
-        "--fdpass".into(),
-        "--no-summary".into(), // parse line-by-line instead
+        "--recursive".into(),
+        "--no-summary".into(),
     ];
 
     match scan_type {
         ScanType::Quick => {
             for path in quick_scan_paths() {
+                args.push(path.to_string_lossy().into_owned());
+            }
+        }
+        ScanType::QuickWith(paths) => {
+            for path in paths {
                 args.push(path.to_string_lossy().into_owned());
             }
         }

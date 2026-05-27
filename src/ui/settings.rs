@@ -1,7 +1,7 @@
 use adw::prelude::*;
 use relm4::prelude::*;
 
-use crate::components::config_parser::ClamdConfig;
+use crate::components::config_parser::{ClamdConfig, parse_clamd_conf, parse_freshclam_conf};
 
 pub struct SettingsModel {
     clamd: ClamdConfig,
@@ -12,17 +12,51 @@ pub struct SettingsModel {
 }
 
 #[derive(Debug)]
+pub enum ClamdToggleField {
+    Archives,
+    Elf,
+    Pe,
+    Ole2,
+    Html,
+    Pdf,
+}
+
+#[derive(Debug)]
 pub enum SettingsMsg {
     SaveClamdConfig,
     SaveFreshclamConfig,
     ResetDefaults,
+    // clamd toggle tracking
+    ClamdToggleChanged(ClamdToggleField, bool),
+    // clamd spin tracking
+    ClamdMaxFileSizeChanged(f64),
+    ClamdMaxScanSizeChanged(f64),
+    ClamdMaxRecursionChanged(f64),
+    ClamdMaxFilesChanged(f64),
+    // freshclam field tracking
+    UpdateIntervalChanged(f64),
+    CustomMirrorChanged(String),
+    ProxyHostChanged(String),
+    ProxyPortChanged(f64),
+}
+
+#[derive(Debug)]
+pub enum SettingsOutput {
+    ShowToast(String),
+    SaveClamdConf(ClamdConfig),
+    SaveFreshclamConf {
+        checks_per_day: u32,
+        mirror: String,
+        proxy_host: String,
+        proxy_port: u16,
+    },
 }
 
 #[relm4::component(pub)]
 impl SimpleComponent for SettingsModel {
     type Init = ();
     type Input = SettingsMsg;
-    type Output = ();
+    type Output = SettingsOutput;
 
     view! {
         #[root]
@@ -54,6 +88,11 @@ impl SimpleComponent for SettingsModel {
                                 model.clamd.max_file_size_mb as f64,
                                 1.0, 4096.0, 1.0, 10.0, 0.0,
                             )),
+                            #[watch]
+                            set_value: model.clamd.max_file_size_mb as f64,
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdMaxFileSizeChanged(row.value()));
+                            }
                         },
 
                         adw::SpinRow {
@@ -63,6 +102,11 @@ impl SimpleComponent for SettingsModel {
                                 model.clamd.max_scan_size_mb as f64,
                                 1.0, 4096.0, 1.0, 10.0, 0.0,
                             )),
+                            #[watch]
+                            set_value: model.clamd.max_scan_size_mb as f64,
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdMaxScanSizeChanged(row.value()));
+                            }
                         },
 
                         adw::SpinRow {
@@ -72,6 +116,11 @@ impl SimpleComponent for SettingsModel {
                                 model.clamd.max_recursion as f64,
                                 1.0, 64.0, 1.0, 5.0, 0.0,
                             )),
+                            #[watch]
+                            set_value: model.clamd.max_recursion as f64,
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdMaxRecursionChanged(row.value()));
+                            }
                         },
 
                         adw::SpinRow {
@@ -80,6 +129,11 @@ impl SimpleComponent for SettingsModel {
                                 model.clamd.max_files as f64,
                                 1.0, 100000.0, 100.0, 1000.0, 0.0,
                             )),
+                            #[watch]
+                            set_value: model.clamd.max_files as f64,
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdMaxFilesChanged(row.value()));
+                            }
                         },
                     },
 
@@ -91,33 +145,63 @@ impl SimpleComponent for SettingsModel {
                             set_title: "Archives (ZIP, RAR, 7z…)",
                             #[watch]
                             set_active: model.clamd.scan_archives,
+                            connect_active_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdToggleChanged(
+                                    ClamdToggleField::Archives, row.is_active(),
+                                ));
+                            }
                         },
                         adw::SwitchRow {
                             set_title: "ELF Executables",
                             set_subtitle: "Linux native binaries",
                             #[watch]
                             set_active: model.clamd.scan_elf,
+                            connect_active_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdToggleChanged(
+                                    ClamdToggleField::Elf, row.is_active(),
+                                ));
+                            }
                         },
                         adw::SwitchRow {
                             set_title: "PE Executables",
                             set_subtitle: "Windows binaries (cross-infection risk)",
                             #[watch]
                             set_active: model.clamd.scan_pe,
+                            connect_active_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdToggleChanged(
+                                    ClamdToggleField::Pe, row.is_active(),
+                                ));
+                            }
                         },
                         adw::SwitchRow {
                             set_title: "OLE2 (Office Macros)",
                             #[watch]
                             set_active: model.clamd.scan_ole2,
+                            connect_active_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdToggleChanged(
+                                    ClamdToggleField::Ole2, row.is_active(),
+                                ));
+                            }
                         },
                         adw::SwitchRow {
                             set_title: "HTML Heuristics",
                             #[watch]
                             set_active: model.clamd.heuristic_alerts_html,
+                            connect_active_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdToggleChanged(
+                                    ClamdToggleField::Html, row.is_active(),
+                                ));
+                            }
                         },
                         adw::SwitchRow {
                             set_title: "PDF Heuristics",
                             #[watch]
                             set_active: model.clamd.heuristic_alerts_pdf,
+                            connect_active_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ClamdToggleChanged(
+                                    ClamdToggleField::Pdf, row.is_active(),
+                                ));
+                            }
                         },
                     },
 
@@ -141,18 +225,27 @@ impl SimpleComponent for SettingsModel {
                                 model.update_interval_hours as f64,
                                 0.0, 168.0, 1.0, 6.0, 0.0,
                             )),
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::UpdateIntervalChanged(row.value()));
+                            }
                         },
 
                         adw::EntryRow {
                             set_title: "Custom Mirror URL",
                             #[watch]
                             set_text: &model.custom_mirror,
+                            connect_changed[sender] => move |row| {
+                                sender.input(SettingsMsg::CustomMirrorChanged(row.text().to_string()));
+                            }
                         },
 
                         adw::EntryRow {
                             set_title: "Proxy Host",
                             #[watch]
                             set_text: &model.proxy_host,
+                            connect_changed[sender] => move |row| {
+                                sender.input(SettingsMsg::ProxyHostChanged(row.text().to_string()));
+                            }
                         },
 
                         adw::SpinRow {
@@ -161,6 +254,9 @@ impl SimpleComponent for SettingsModel {
                                 model.proxy_port as f64,
                                 0.0, 65535.0, 1.0, 100.0, 0.0,
                             )),
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::ProxyPortChanged(row.value()));
+                            }
                         },
                     },
 
@@ -178,29 +274,94 @@ impl SimpleComponent for SettingsModel {
     }
 
     fn init(_: Self::Init, _root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+        let clamd_content = std::fs::read_to_string("/etc/clamav/clamd.conf").unwrap_or_default();
+        let fc_content = std::fs::read_to_string("/etc/clamav/freshclam.conf").unwrap_or_default();
+        let clamd = parse_clamd_conf(&clamd_content);
+        let fc = parse_freshclam_conf(&fc_content);
+
         let model = SettingsModel {
-            clamd: ClamdConfig::default(),
-            update_interval_hours: 12,
-            custom_mirror: String::new(),
-            proxy_host: String::new(),
-            proxy_port: 0,
+            clamd,
+            update_interval_hours: if fc.checks_per_day > 0 {
+                24 / fc.checks_per_day.max(1)
+            } else {
+                0
+            },
+            custom_mirror: if fc.database_mirror == "database.clamav.net" {
+                String::new()
+            } else {
+                fc.database_mirror
+            },
+            proxy_host: fc.http_proxy_server,
+            proxy_port: fc.http_proxy_port,
         };
         let widgets = view_output!();
         ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>) {
+    fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>) {
         match msg {
             SettingsMsg::SaveClamdConfig => {
-                // TODO Phase 5: serialize → D-Bus → privileged write /etc/clamav/clamd.conf
-                tracing::info!("Save clamd.conf: TODO Phase 5");
+                sender.output(SettingsOutput::SaveClamdConf(self.clamd.clone())).ok();
             }
             SettingsMsg::SaveFreshclamConfig => {
-                // TODO Phase 2: serialize → D-Bus
-                tracing::info!("Save freshclam.conf: TODO Phase 2");
+                let checks_per_day = if self.update_interval_hours == 0 {
+                    0
+                } else {
+                    (24 / self.update_interval_hours).max(1).min(50)
+                };
+                sender
+                    .output(SettingsOutput::SaveFreshclamConf {
+                        checks_per_day,
+                        mirror: self.custom_mirror.clone(),
+                        proxy_host: self.proxy_host.clone(),
+                        proxy_port: self.proxy_port,
+                    })
+                    .ok();
             }
             SettingsMsg::ResetDefaults => {
                 self.clamd = ClamdConfig::default();
+            }
+            SettingsMsg::ClamdToggleChanged(field, v) => {
+                let current = match field {
+                    ClamdToggleField::Archives => &mut self.clamd.scan_archives,
+                    ClamdToggleField::Elf      => &mut self.clamd.scan_elf,
+                    ClamdToggleField::Pe       => &mut self.clamd.scan_pe,
+                    ClamdToggleField::Ole2     => &mut self.clamd.scan_ole2,
+                    ClamdToggleField::Html     => &mut self.clamd.heuristic_alerts_html,
+                    ClamdToggleField::Pdf      => &mut self.clamd.heuristic_alerts_pdf,
+                };
+                if *current == v {
+                    return;
+                }
+                *current = v;
+            }
+            SettingsMsg::ClamdMaxFileSizeChanged(v) => {
+                if v as u32 == self.clamd.max_file_size_mb { return; }
+                self.clamd.max_file_size_mb = v as u32;
+            }
+            SettingsMsg::ClamdMaxScanSizeChanged(v) => {
+                if v as u32 == self.clamd.max_scan_size_mb { return; }
+                self.clamd.max_scan_size_mb = v as u32;
+            }
+            SettingsMsg::ClamdMaxRecursionChanged(v) => {
+                if v as u32 == self.clamd.max_recursion { return; }
+                self.clamd.max_recursion = v as u32;
+            }
+            SettingsMsg::ClamdMaxFilesChanged(v) => {
+                if v as u32 == self.clamd.max_files { return; }
+                self.clamd.max_files = v as u32;
+            }
+            SettingsMsg::UpdateIntervalChanged(v) => {
+                self.update_interval_hours = v as u32;
+            }
+            SettingsMsg::CustomMirrorChanged(s) => {
+                self.custom_mirror = s;
+            }
+            SettingsMsg::ProxyHostChanged(s) => {
+                self.proxy_host = s;
+            }
+            SettingsMsg::ProxyPortChanged(v) => {
+                self.proxy_port = v as u16;
             }
         }
     }

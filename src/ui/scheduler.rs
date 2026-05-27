@@ -3,8 +3,10 @@ use relm4::prelude::*;
 
 pub struct SchedulerModel {
     quick_enabled: bool,
+    quick_freq: u32,
     quick_hour: u32,
     full_enabled: bool,
+    full_freq: u32,
     full_hour: u32,
 }
 
@@ -12,14 +14,23 @@ pub struct SchedulerModel {
 pub enum SchedulerMsg {
     ToggleQuick(bool),
     ToggleFull(bool),
+    QuickFreqChanged(u32),
+    FullFreqChanged(u32),
+    QuickHourChanged(f64),
+    FullHourChanged(f64),
     SaveSchedule,
+}
+
+#[derive(Debug)]
+pub enum SchedulerOutput {
+    ShowToast(String),
 }
 
 #[relm4::component(pub)]
 impl SimpleComponent for SchedulerModel {
     type Init = ();
     type Input = SchedulerMsg;
-    type Output = ();
+    type Output = SchedulerOutput;
 
     view! {
         #[root]
@@ -65,6 +76,11 @@ impl SimpleComponent for SchedulerModel {
                             #[watch]
                             set_sensitive: model.quick_enabled,
                             set_model: Some(&gtk::StringList::new(&["Daily", "Weekly", "Monthly"])),
+                            #[watch]
+                            set_selected: model.quick_freq,
+                            connect_selected_notify[sender] => move |row| {
+                                sender.input(SchedulerMsg::QuickFreqChanged(row.selected()));
+                            }
                         },
 
                         adw::SpinRow {
@@ -74,6 +90,11 @@ impl SimpleComponent for SchedulerModel {
                             set_adjustment: Some(&gtk::Adjustment::new(
                                 model.quick_hour as f64, 0.0, 23.0, 1.0, 1.0, 0.0,
                             )),
+                            #[watch]
+                            set_value: model.quick_hour as f64,
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SchedulerMsg::QuickHourChanged(row.value()));
+                            }
                         },
                     },
 
@@ -95,7 +116,11 @@ impl SimpleComponent for SchedulerModel {
                             #[watch]
                             set_sensitive: model.full_enabled,
                             set_model: Some(&gtk::StringList::new(&["Daily", "Weekly", "Monthly"])),
-                            set_selected: 1,
+                            #[watch]
+                            set_selected: model.full_freq,
+                            connect_selected_notify[sender] => move |row| {
+                                sender.input(SchedulerMsg::FullFreqChanged(row.selected()));
+                            }
                         },
 
                         adw::SpinRow {
@@ -105,6 +130,11 @@ impl SimpleComponent for SchedulerModel {
                             set_adjustment: Some(&gtk::Adjustment::new(
                                 model.full_hour as f64, 0.0, 23.0, 1.0, 1.0, 0.0,
                             )),
+                            #[watch]
+                            set_value: model.full_hour as f64,
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SchedulerMsg::FullHourChanged(row.value()));
+                            }
                         },
                     },
 
@@ -122,23 +152,45 @@ impl SimpleComponent for SchedulerModel {
     }
 
     fn init(_: Self::Init, _root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+        let (quick, full) = crate::workers::scheduler::load_schedule();
         let model = SchedulerModel {
-            quick_enabled: false,
-            quick_hour: 3,
-            full_enabled: false,
-            full_hour: 2,
+            quick_enabled: quick.is_some(),
+            quick_freq: quick.map(|(f, _)| f).unwrap_or(0),
+            quick_hour: quick.map(|(_, h)| h).unwrap_or(3),
+            full_enabled: full.is_some(),
+            full_freq: full.map(|(f, _)| f).unwrap_or(1),
+            full_hour: full.map(|(_, h)| h).unwrap_or(2),
         };
         let widgets = view_output!();
         ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>) {
+    fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>) {
         match msg {
             SchedulerMsg::ToggleQuick(on) => self.quick_enabled = on,
-            SchedulerMsg::ToggleFull(on) => self.full_enabled = on,
+            SchedulerMsg::ToggleFull(on)  => self.full_enabled = on,
+            SchedulerMsg::QuickFreqChanged(v) => {
+                if v != self.quick_freq { self.quick_freq = v; }
+            }
+            SchedulerMsg::FullFreqChanged(v) => {
+                if v != self.full_freq { self.full_freq = v; }
+            }
+            SchedulerMsg::QuickHourChanged(v) => {
+                if v as u32 != self.quick_hour { self.quick_hour = v as u32; }
+            }
+            SchedulerMsg::FullHourChanged(v) => {
+                if v as u32 != self.full_hour { self.full_hour = v as u32; }
+            }
             SchedulerMsg::SaveSchedule => {
-                // TODO Phase 6: write ~/.config/systemd/user/ timer units
-                tracing::info!("Save schedule: TODO Phase 6");
+                let quick = self.quick_enabled.then_some((self.quick_freq, self.quick_hour));
+                let full  = self.full_enabled.then_some((self.full_freq, self.full_hour));
+                let sc = sender.clone();
+                tokio::spawn(async move {
+                    match crate::workers::scheduler::apply_schedule(quick, full).await {
+                        Ok(()) => sc.output(SchedulerOutput::ShowToast("Schedule saved".into())).ok(),
+                        Err(e) => sc.output(SchedulerOutput::ShowToast(format!("Schedule failed: {e}"))).ok(),
+                    };
+                });
             }
         }
     }

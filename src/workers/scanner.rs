@@ -27,17 +27,14 @@ pub enum Event {
 }
 
 /// Build the command to run for a given scan type.
-///
-/// Returns `(binary, args)`.  Full scan uses `pkexec clamdscan` so the user is
-/// prompted for elevated privileges (needed to open files in /root, other
-/// users' homes, etc.).  Quick and Custom run as the current user.
 fn build_command(scan_type: &ScanType) -> (String, Vec<String>) {
     let mut args: Vec<String> = vec![
         "--multiscan".into(),
+        "--recursive".into(),
         "--no-summary".into(),
     ];
 
-    let use_pkexec = matches!(scan_type, ScanType::Full);
+    let use_pkexec = matches!(scan_type, ScanType::Full | ScanType::Quick | ScanType::QuickWith(_));
 
     match scan_type {
         ScanType::Quick => {
@@ -45,7 +42,17 @@ fn build_command(scan_type: &ScanType) -> (String, Vec<String>) {
                 args.push(path.to_string_lossy().into_owned());
             }
         }
+        ScanType::QuickWith(paths) => {
+            for path in paths {
+                args.push(path.to_string_lossy().into_owned());
+            }
+        }
         ScanType::Full => {
+            // Exclude virtual filesystems: they cause exit code 2 and waste time
+            args.push("--exclude-dir=^/proc".into());
+            args.push("--exclude-dir=^/sys".into());
+            args.push("--exclude-dir=^/dev".into());
+            args.push("--exclude-dir=^/run".into());
             args.push("/".into());
         }
         ScanType::Custom(path) => {
@@ -54,7 +61,6 @@ fn build_command(scan_type: &ScanType) -> (String, Vec<String>) {
     }
 
     if use_pkexec {
-        // pkexec clamdscan <args…>
         let mut pkexec_args = vec!["clamdscan".to_string()];
         pkexec_args.extend(args);
         ("pkexec".into(), pkexec_args)
@@ -94,6 +100,7 @@ where
         loop {
             if cancel.load(Ordering::Relaxed) {
                 child.kill().await.ok();
+                kill_orphan_scanners().await;
                 on_event(Event::ScanFailed("Scan cancelled".into()));
                 return;
             }
@@ -105,19 +112,16 @@ where
                         threats += 1;
                         on_event(Event::ThreatFound(format!("{path}: {name}")));
                     } else if clean_re.is_match(&line) {
-                        // Extract just the path portion for display
                         let path = line.trim_end_matches(": OK").to_string();
                         files += 1;
                         on_event(Event::FileScanned(path));
                     } else if error_re.is_match(&line) {
-                        // Errors (permission denied etc.) — count as scanned, log them
                         let path = line.split(':').next().unwrap_or("").to_string();
                         files += 1;
                         on_event(Event::FileScanned(path));
                     }
-                    // Ignore blank lines, summary header, etc.
                 }
-                Ok(None) => break, // EOF
+                Ok(None) => break,
                 Err(_) => break,
             }
         }
@@ -125,8 +129,9 @@ where
 
     let status = child.wait().await;
     match status {
-        // exit 0: no threats; exit 1: threats found — both are normal terminations.
-        Ok(s) if matches!(s.code(), Some(0) | Some(1)) => {
+        // exit 0: no threats; exit 1: threats found; exit 2: some files couldn't be scanned
+        // All three are normal scan completions.
+        Ok(s) if matches!(s.code(), Some(0) | Some(1) | Some(2)) => {
             on_event(Event::ScanComplete { files, threats });
         }
         Ok(s) => {
@@ -141,5 +146,103 @@ where
             on_event(Event::ScanFailed(msg));
         }
         Err(e) => on_event(Event::ScanFailed(e.to_string())),
+    }
+}
+
+/// Count files under the paths implied by `scan_type`.
+/// Runs asynchronously so it can be spawned before the scan starts.
+pub async fn count_files(scan_type: &ScanType) -> Option<u64> {
+    let cmd = match scan_type {
+        ScanType::Quick => {
+            let paths = crate::components::scan_engine::quick_scan_paths();
+            let path_args: Vec<String> = paths.iter()
+                .map(|p| shell_quote(&p.to_string_lossy()))
+                .collect();
+            format!("find {} -type f 2>/dev/null | wc -l", path_args.join(" "))
+        }
+        ScanType::QuickWith(paths) => {
+            if paths.is_empty() {
+                return Some(0);
+            }
+            let path_args: Vec<String> = paths.iter()
+                .map(|p| shell_quote(&p.to_string_lossy()))
+                .collect();
+            format!("find {} -type f 2>/dev/null | wc -l", path_args.join(" "))
+        }
+        ScanType::Full => {
+            // Chained -prune idiom: no parentheses or shell escaping required.
+            // Each virtual FS is pruned before find descends into it.
+            "find / -path /proc -prune -o -path /sys -prune -o -path /dev -prune -o -path /run -prune -o -type f -print 2>/dev/null | wc -l".into()
+        }
+        ScanType::Custom(path) => {
+            format!("find {} -type f 2>/dev/null | wc -l", shell_quote(&path.to_string_lossy()))
+        }
+    };
+
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(&cmd)
+        .output()
+        .await
+        .ok()?;
+
+    String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok()
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Kill stray or orphaned `clamdscan` processes left from a cancelled scan,
+/// escalating to `clamd` only if the stray scan cannot otherwise be stopped.
+///
+/// Escalation ladder:
+///   1. SIGKILL all user-accessible `clamdscan` instances via `pkill`.
+///   2. If a root-owned `clamdscan` is detected (Quick/Full scans run under
+///      pkexec), kill it via `pkexec pkill`. This is usually silent because
+///      polkit credentials are still cached from the scan that just ran.
+///   3. If `clamdscan` is still alive after step 2 (pkexec auth was denied),
+///      send SIGKILL to `clamd` as a last resort so it drops all pending scan
+///      connections. `systemd` will restart `clamd` automatically if the unit
+///      is configured with `Restart=on-failure` or similar.
+pub async fn kill_orphan_scanners() {
+    // Step 1: kill any user-owned clamdscan orphans immediately
+    Command::new("pkill")
+        .args(["-KILL", "-x", "clamdscan"])
+        .output()
+        .await
+        .ok();
+
+    // Step 2: check for a root-owned clamdscan before invoking pkexec so we
+    // don't trigger an unnecessary polkit dialog when no elevated scan ran
+    let has_root_scan = Command::new("pgrep")
+        .args(["-x", "-u", "root", "clamdscan"])
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if has_root_scan {
+        Command::new("pkexec")
+            .args(["pkill", "-KILL", "-x", "clamdscan"])
+            .output()
+            .await
+            .ok();
+
+        // Step 3: if clamdscan is still alive (pkexec auth denied), kill clamd
+        let still_running = Command::new("pgrep")
+            .args(["-x", "clamdscan"])
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if still_running {
+            Command::new("pkexec")
+                .args(["pkill", "-KILL", "-x", "clamd"])
+                .output()
+                .await
+                .ok();
+        }
     }
 }

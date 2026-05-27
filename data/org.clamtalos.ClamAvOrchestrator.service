@@ -1,0 +1,8 @@
+# D-Bus system service activation file.
+# Install to: /usr/share/dbus-1/system-services/org.clamtalos.ClamAvOrchestrator.service
+
+[D-BUS Service]
+Name=org.clamtalos.ClamAvOrchestrator
+Exec=/usr/lib/clamav-gui/clamav-gui-daemon
+User=root
+SystemdService=clamav-gui-daemon.service

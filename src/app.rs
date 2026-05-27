@@ -1,17 +1,19 @@
 use adw::prelude::*;
 use relm4::prelude::*;
 
+use crate::components::quarantine_db::QuarantinedFile;
 use crate::components::state::SystemStatus;
 use crate::workers::service_control::{ServiceAction, ServiceTarget};
+use crate::components::config_parser::ClamdConfig;
 use crate::ui::{
     logs::LogsModel,
     overview::{OverviewModel, OverviewMsg, OverviewOutput},
-    quarantine::QuarantineModel,
+    quarantine::{QuarantineModel, QuarantineMsg},
     realtime::{RealTimeModel, RealTimeMsg, RealTimeOutput},
-    scanner::{ScannerModel, ScannerMsg},
+    scanner::{ScannerModel, ScannerMsg, ScannerOutput},
     scheduler::SchedulerModel,
     security::{SecurityModel, SecurityMsg, SecurityOutput},
-    settings::SettingsModel,
+    settings::{SettingsModel, SettingsOutput},
     setup::{SetupModel, SetupOutput},
 };
 
@@ -86,6 +88,8 @@ pub struct AppModel {
     system_status: SystemStatus,
     setup_done: bool,
     toast_overlay: Option<adw::ToastOverlay>,
+    /// System-bus connection to the privileged daemon (None when daemon is absent).
+    daemon_conn: Option<zbus::Connection>,
     overview: Controller<OverviewModel>,
     security: Controller<SecurityModel>,
     scanner: Controller<ScannerModel>,
@@ -110,6 +114,20 @@ pub enum AppMsg {
     ServiceOpDone(ServiceTarget),
     ServiceOpFailed(ServiceTarget, String),
     ShowToast(String),
+    FileQuarantined(QuarantinedFile),
+    ScanComplete { files: u64, threats: u64, duration: String },
+    DaemonConnected(zbus::Connection),
+    SaveClamdConf(ClamdConfig),
+    SaveFreshclamConf {
+        checks_per_day: u32,
+        mirror: String,
+        proxy_host: String,
+        proxy_port: u16,
+    },
+    WriteOnAccessPaths {
+        watch: Vec<String>,
+        exclude: Vec<String>,
+    },
 }
 
 #[relm4::component(pub)]
@@ -141,7 +159,7 @@ impl SimpleComponent for AppModel {
         }
     }
 
-    fn init(_: Self::Init, _root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+    fn init(_: Self::Init, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
         let overview = OverviewModel::builder()
             .launch(())
             .forward(sender.input_sender(), |out| match out {
@@ -158,17 +176,38 @@ impl SimpleComponent for AppModel {
                 SecurityOutput::ShowToast(msg) => AppMsg::ShowToast(msg),
             });
 
-        let scanner = ScannerModel::builder().launch(()).detach();
+        let scanner = ScannerModel::builder()
+            .launch(())
+            .forward(sender.input_sender(), |out| match out {
+                ScannerOutput::FileQuarantined(f) => AppMsg::FileQuarantined(f),
+                ScannerOutput::ScanComplete { files, threats, duration } =>
+                    AppMsg::ScanComplete { files, threats, duration },
+            });
         let realtime = RealTimeModel::builder()
             .launch(())
             .forward(sender.input_sender(), |out| match out {
                 RealTimeOutput::ServiceAction { target, action } => {
                     AppMsg::ServiceControl { target, action }
                 }
+                RealTimeOutput::WriteOnAccessPaths { watch, exclude } => {
+                    AppMsg::WriteOnAccessPaths { watch, exclude }
+                }
             });
         let quarantine = QuarantineModel::builder().launch(()).detach();
-        let scheduler = SchedulerModel::builder().launch(()).detach();
-        let settings = SettingsModel::builder().launch(()).detach();
+        let scheduler = SchedulerModel::builder()
+            .launch(())
+            .forward(sender.input_sender(), |out| match out {
+                crate::ui::scheduler::SchedulerOutput::ShowToast(msg) => AppMsg::ShowToast(msg),
+            });
+        let settings = SettingsModel::builder()
+            .launch(())
+            .forward(sender.input_sender(), |out| match out {
+                SettingsOutput::ShowToast(msg) => AppMsg::ShowToast(msg),
+                SettingsOutput::SaveClamdConf(cfg) => AppMsg::SaveClamdConf(cfg),
+                SettingsOutput::SaveFreshclamConf { checks_per_day, mirror, proxy_host, proxy_port } => {
+                    AppMsg::SaveFreshclamConf { checks_per_day, mirror, proxy_host, proxy_port }
+                }
+            });
         let logs = LogsModel::builder().launch(()).detach();
 
         let setup = SetupModel::builder()
@@ -177,11 +216,20 @@ impl SimpleComponent for AppModel {
                 SetupOutput::Proceed => AppMsg::SetupDone,
             });
 
+        // Try connecting to the privileged daemon; fall back to pkexec if absent
+        let daemon_sender = sender.clone();
+        tokio::spawn(async move {
+            if let Some(conn) = crate::components::communicator::connect_daemon().await {
+                daemon_sender.input(AppMsg::DaemonConnected(conn));
+            }
+        });
+
         let mut model = AppModel {
             current_view: NavItem::Overview,
             system_status: SystemStatus::default(),
             setup_done: false,
             toast_overlay: None,
+            daemon_conn: None,
             overview,
             security,
             scanner,
@@ -196,6 +244,9 @@ impl SimpleComponent for AppModel {
         let widgets = view_output!();
 
         model.toast_overlay = Some(widgets.toast_overlay.clone());
+
+        // Store the root window so dialogs in child components can use it as a parent
+        ROOT_WINDOW.with(|rw| *rw.borrow_mut() = Some(root.clone()));
 
         // Setup page
         widgets.root_stack.add_named(model.setup.widget(), Some("setup"));
@@ -303,14 +354,8 @@ impl SimpleComponent for AppModel {
             nav_list.select_row(Some(&row));
         }
 
-        // Store content_stack + header_label for use in update().
-        // We can't store GTK widgets in AppModel easily without GObject clone,
-        // so we store them as a thread-local via a once-cell approach.
-        // Instead: store clones in model (GObject refcount-safe).
         model.system_status = SystemStatus::default();
 
-        // We need content_stack and header_label accessible from update().
-        // Workaround: put them into thread_local storage.
         CONTENT_STACK.with(|cs| *cs.borrow_mut() = Some(content_stack));
         HEADER_LABEL.with(|hl| *hl.borrow_mut() = Some(header_label));
 
@@ -394,13 +439,58 @@ impl SimpleComponent for AppModel {
                 self.overview.emit(OverviewMsg::UpdateFailed(err.clone()));
                 self.show_toast(&format!("Update failed: {err}"));
             }
+            AppMsg::DaemonConnected(conn) => {
+                tracing::info!("Connected to clamav-gui-daemon on system bus");
+                self.daemon_conn = Some(conn);
+            }
             AppMsg::ServiceControl { target, action } => {
                 let task_sender = sender.clone();
                 let target_clone = target.clone();
+                let daemon_conn = self.daemon_conn.clone();
                 tokio::spawn(async move {
-                    match crate::workers::service_control::control(target_clone.clone(), action).await {
+                    let result = if let Some(conn) = daemon_conn {
+                        // Delegate to privileged daemon via D-Bus
+                        use crate::components::communicator::ClamAvOrchestratorProxy;
+                        use crate::workers::service_control::{ServiceAction, ServiceTarget};
+                        match ClamAvOrchestratorProxy::new(&conn).await {
+                            Ok(proxy) => match (&target_clone, &action) {
+                                (ServiceTarget::Clamd, ServiceAction::Start) => {
+                                    proxy.start_clamd().await.map_err(|e| e.to_string())
+                                }
+                                (ServiceTarget::Clamd, ServiceAction::Stop) => {
+                                    proxy.stop_clamd().await.map_err(|e| e.to_string())
+                                }
+                                (ServiceTarget::Clamonacc, ServiceAction::Start) => {
+                                    proxy.start_clamonacc().await.map_err(|e| e.to_string())
+                                }
+                                (ServiceTarget::Clamonacc, ServiceAction::Stop) => {
+                                    proxy.stop_clamonacc().await.map_err(|e| e.to_string())
+                                }
+                                _ => {
+                                    // Restart and Freshclam variants fall through to pkexec
+                                    crate::workers::service_control::control(
+                                        target_clone.clone(),
+                                        action,
+                                    )
+                                    .await
+                                }
+                            },
+                            Err(e) => {
+                                tracing::warn!("Daemon proxy failed, falling back to pkexec: {e}");
+                                crate::workers::service_control::control(
+                                    target_clone.clone(),
+                                    action,
+                                )
+                                .await
+                            }
+                        }
+                    } else {
+                        // Daemon not available — use pkexec workers
+                        crate::workers::service_control::control(target_clone.clone(), action)
+                            .await
+                    };
+                    match result {
                         Ok(()) => {
-                            // Re-poll status after service change
                             let status = crate::workers::status::poll().await;
                             task_sender.input(AppMsg::StatusUpdate(status));
                             task_sender.input(AppMsg::ServiceOpDone(target_clone));
@@ -423,6 +513,105 @@ impl SimpleComponent for AppModel {
             AppMsg::ShowToast(msg) => {
                 self.show_toast(&msg);
             }
+            AppMsg::FileQuarantined(file) => {
+                self.quarantine.emit(QuarantineMsg::FileAdded(file));
+                self.show_toast("File quarantined successfully");
+            }
+            AppMsg::ScanComplete { files, threats, duration } => {
+                self.system_status.last_scan_files    = files.to_string();
+                self.system_status.last_scan_threats  = threats.to_string();
+                self.system_status.last_scan_duration = duration;
+                self.overview.emit(OverviewMsg::StatusChanged(self.system_status.clone()));
+            }
+            AppMsg::SaveClamdConf(cfg) => {
+                let conn = self.daemon_conn.clone();
+                let task_sender = sender.clone();
+                tokio::spawn(async move {
+                    let result = if let Some(c) = conn {
+                        let existing = tokio::fs::read_to_string("/etc/clamav/clamd.conf")
+                            .await
+                            .unwrap_or_default();
+                        let patched = crate::workers::config_writer::patch_clamd_conf(&existing, &cfg);
+                        match crate::components::communicator::ClamAvOrchestratorProxy::new(&c).await {
+                            Ok(proxy) => proxy.write_clamd_conf(&patched).await.map_err(|e| e.to_string()),
+                            Err(e) => {
+                                tracing::warn!("Daemon proxy unavailable, using pkexec: {e}");
+                                crate::workers::config_writer::write_clamd_conf(&cfg).await
+                            }
+                        }
+                    } else {
+                        crate::workers::config_writer::write_clamd_conf(&cfg).await
+                    };
+                    match result {
+                        Ok(()) => task_sender.input(AppMsg::ShowToast("Engine settings saved".into())),
+                        Err(e) => task_sender.input(AppMsg::ShowToast(format!("Save failed: {e}"))),
+                    }
+                });
+            }
+            AppMsg::SaveFreshclamConf { checks_per_day, mirror, proxy_host, proxy_port } => {
+                let conn = self.daemon_conn.clone();
+                let task_sender = sender.clone();
+                tokio::spawn(async move {
+                    let existing = tokio::fs::read_to_string("/etc/clamav/freshclam.conf")
+                        .await
+                        .unwrap_or_default();
+                    let patched = crate::workers::config_writer::patch_conf(
+                        &existing,
+                        checks_per_day,
+                        &mirror,
+                        &proxy_host,
+                        proxy_port,
+                    );
+                    let result = if let Some(c) = conn {
+                        match crate::components::communicator::ClamAvOrchestratorProxy::new(&c).await {
+                            Ok(proxy) => proxy.write_freshclam_conf(&patched).await.map_err(|e| e.to_string()),
+                            Err(e) => {
+                                tracing::warn!("Daemon proxy unavailable, using pkexec: {e}");
+                                crate::workers::config_writer::write_freshclam_conf(
+                                    checks_per_day, &mirror, &proxy_host, proxy_port,
+                                )
+                                .await
+                            }
+                        }
+                    } else {
+                        crate::workers::config_writer::write_freshclam_conf(
+                            checks_per_day, &mirror, &proxy_host, proxy_port,
+                        )
+                        .await
+                    };
+                    match result {
+                        Ok(()) => task_sender.input(AppMsg::ShowToast("Update settings saved".into())),
+                        Err(e) => task_sender.input(AppMsg::ShowToast(format!("Save failed: {e}"))),
+                    }
+                });
+            }
+            AppMsg::WriteOnAccessPaths { watch, exclude } => {
+                let conn = self.daemon_conn.clone();
+                let task_sender = sender.clone();
+                tokio::spawn(async move {
+                    let result = if let Some(c) = conn {
+                        let existing = tokio::fs::read_to_string("/etc/clamav/clamd.conf")
+                            .await
+                            .unwrap_or_default();
+                        let patched = crate::workers::config_writer::patch_on_access_paths(
+                            &existing, &watch, &exclude,
+                        );
+                        match crate::components::communicator::ClamAvOrchestratorProxy::new(&c).await {
+                            Ok(proxy) => proxy.write_clamd_conf(&patched).await.map_err(|e| e.to_string()),
+                            Err(e) => {
+                                tracing::warn!("Daemon proxy unavailable, using pkexec: {e}");
+                                crate::workers::config_writer::write_on_access_paths(&watch, &exclude).await
+                            }
+                        }
+                    } else {
+                        crate::workers::config_writer::write_on_access_paths(&watch, &exclude).await
+                    };
+                    match result {
+                        Ok(()) => task_sender.input(AppMsg::ShowToast("Watch paths saved".into())),
+                        Err(e) => task_sender.input(AppMsg::ShowToast(format!("Save failed: {e}"))),
+                    }
+                });
+            }
         }
     }
 }
@@ -442,4 +631,6 @@ use std::cell::RefCell;
 thread_local! {
     static CONTENT_STACK: RefCell<Option<gtk::Stack>> = RefCell::new(None);
     static HEADER_LABEL: RefCell<Option<gtk::Label>> = RefCell::new(None);
+    /// Root window — read by child components to use as a dialog parent.
+    pub static ROOT_WINDOW: RefCell<Option<adw::ApplicationWindow>> = RefCell::new(None);
 }

@@ -46,6 +46,44 @@ async fn probe_service(names: &[&str]) -> DaemonStatus {
     DaemonStatus::Unknown
 }
 
+/// Sum signature counts from ClamAV database files via `sigtool --info`.
+async fn read_sig_count() -> String {
+    let candidates = [
+        "/var/lib/clamav/daily.cld",
+        "/var/lib/clamav/daily.cvd",
+        "/var/lib/clamav/main.cld",
+        "/var/lib/clamav/main.cvd",
+    ];
+    let mut total: u64 = 0;
+    let mut found_any = false;
+    for path in &candidates {
+        if !std::path::Path::new(path).exists() {
+            continue;
+        }
+        let Ok(out) = Command::new("sigtool").args(["--info", path]).output().await else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let low = line.trim().to_lowercase();
+            let rest = if let Some(r) = low.strip_prefix("signatures") {
+                r
+            } else if let Some(r) = low.strip_prefix("no. of sigs") {
+                r
+            } else {
+                continue;
+            };
+            let val = rest.trim_start_matches(':').trim();
+            if let Ok(n) = val.replace(',', "").parse::<u64>() {
+                total += n;
+                found_any = true;
+                break;
+            }
+        }
+    }
+    if found_any { total.to_string() } else { "—".into() }
+}
+
 /// Parse DB version and last-updated date from `clamscan --version`.
 /// Output format: "ClamAV 1.4.2/27492/Mon May 19 07:35:01 2025"
 async fn read_db_info() -> (String, String) {
@@ -67,7 +105,8 @@ pub async fn poll() -> SystemStatus {
         probe_service(&["clamav-freshclam", "clamav-freshclamd", "freshclamd"]),
     );
 
-    let (db_version, last_updated) = read_db_info().await;
+    let ((db_version, last_updated), total_signatures) =
+        tokio::join!(read_db_info(), read_sig_count());
 
     let health = match (&clamd, &clamonacc) {
         (DaemonStatus::Running, DaemonStatus::Running) => HealthStatus::Secure,
@@ -75,16 +114,18 @@ pub async fn poll() -> SystemStatus {
         _ => HealthStatus::AtRisk,
     };
 
+    let scan_rec = crate::workers::last_scan::load();
+
     SystemStatus {
         health,
         clamd,
         clamonacc,
         freshclam,
         db_version,
-        total_signatures: "—".into(),
+        total_signatures,
         last_updated,
-        last_scan_files: "—".into(),
-        last_scan_threats: "—".into(),
-        last_scan_duration: "—".into(),
+        last_scan_files:    scan_rec.as_ref().map(|r| r.files.to_string())   .unwrap_or_else(|| "—".into()),
+        last_scan_threats:  scan_rec.as_ref().map(|r| r.threats.to_string()) .unwrap_or_else(|| "—".into()),
+        last_scan_duration: scan_rec.map(|r| r.duration)                     .unwrap_or_else(|| "—".into()),
     }
 }

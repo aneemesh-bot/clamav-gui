@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Install to: /usr/share/polkit-1/actions/org.clamtalos.clamav-gui.policy
+-->
+<policyconfig>
+  <vendor>ClamAV GUI</vendor>
+
+  <action id="org.clamtalos.clamav-gui.manage-services">
+    <description>Manage ClamAV services</description>
+    <message>Authentication is required to start or stop ClamAV services</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <!-- auth_admin_keep: one auth per session rather than per operation -->
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.clamtalos.clamav-gui.quarantine">
+    <description>Manage ClamAV quarantine</description>
+    <message>Authentication is required to move quarantined files</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.clamtalos.clamav-gui.write-config">
+    <description>Write ClamAV configuration files</description>
+    <message>Authentication is required to save ClamAV configuration</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

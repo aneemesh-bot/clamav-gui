@@ -100,6 +100,58 @@ pub fn parse_conf_line(line: &str) -> Option<(&str, &str)> {
     Some((key, value))
 }
 
+/// Parse the fields clamav-gui manages from a `clamd.conf` content string.
+pub fn parse_clamd_conf(content: &str) -> ClamdConfig {
+    let mut cfg = ClamdConfig::default();
+    for line in content.lines() {
+        let Some((key, val)) = parse_conf_line(line) else { continue };
+        match key {
+            "MaxFileSize"  => if let Some(b) = parse_clamav_size(val) { cfg.max_file_size_mb = (b / (1024 * 1024)) as u32; }
+            "MaxScanSize"  => if let Some(b) = parse_clamav_size(val) { cfg.max_scan_size_mb = (b / (1024 * 1024)) as u32; }
+            "MaxRecursion" => if let Ok(n) = val.parse() { cfg.max_recursion = n; }
+            "MaxFiles"     => if let Ok(n) = val.parse() { cfg.max_files = n; }
+            "ScanArchive"  => cfg.scan_archives = val != "false" && val != "no",
+            "ScanELF"      => cfg.scan_elf = val != "false" && val != "no",
+            "ScanPE"       => cfg.scan_pe = val != "false" && val != "no",
+            "ScanOLE2"     => cfg.scan_ole2 = val != "false" && val != "no",
+            _ => {}
+        }
+    }
+    cfg
+}
+
+/// Parse freshclam.conf fields managed by the GUI.
+pub fn parse_freshclam_conf(content: &str) -> FreshclamConfig {
+    let mut cfg = FreshclamConfig::default();
+    for line in content.lines() {
+        let Some((key, val)) = parse_conf_line(line) else { continue };
+        match key {
+            "Checks"          => if let Ok(n) = val.parse() { cfg.checks_per_day = n; }
+            "DatabaseMirror"  => cfg.database_mirror = val.to_string(),
+            "HTTPProxyServer" => cfg.http_proxy_server = val.to_string(),
+            "HTTPProxyPort"   => if let Ok(n) = val.parse() { cfg.http_proxy_port = n; }
+            _ => {}
+        }
+    }
+    cfg
+}
+
+/// Parse `OnAccessIncludePath` / `OnAccessExcludePath` directives from clamd.conf.
+/// Returns `(watch_paths, exclude_paths)`.
+pub fn parse_on_access_paths(content: &str) -> (Vec<String>, Vec<String>) {
+    let mut watch = Vec::new();
+    let mut exclude = Vec::new();
+    for line in content.lines() {
+        let Some((key, val)) = parse_conf_line(line) else { continue };
+        match key {
+            "OnAccessIncludePath" => watch.push(val.to_string()),
+            "OnAccessExcludePath" => exclude.push(val.to_string()),
+            _ => {}
+        }
+    }
+    (watch, exclude)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

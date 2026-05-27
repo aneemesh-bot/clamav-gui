@@ -19,6 +19,7 @@ pub struct LogsModel {
 pub enum LogsMsg {
     SwitchSource(LogSource),
     Refresh,
+    ContentLoaded(String),
 }
 
 #[relm4::component(pub)]
@@ -101,7 +102,7 @@ impl SimpleComponent for LogsModel {
             },
 
             gtk::Label {
-                set_text: "Logs read from /var/log/clamav/",
+                set_text: "Logs read from /var/log/clamav/ or systemd journal",
                 add_css_class: "caption",
                 add_css_class: "dim-label",
                 set_halign: gtk::Align::Start,
@@ -122,43 +123,79 @@ impl SimpleComponent for LogsModel {
         ComponentParts { model, widgets }
     }
 
-    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>) {
+    fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>) {
         match msg {
             LogsMsg::SwitchSource(src) => {
                 self.source = src;
-                self.reload_logs();
+                self.reload_logs(&sender);
             }
             LogsMsg::Refresh => {
-                self.reload_logs();
+                self.reload_logs(&sender);
+            }
+            LogsMsg::ContentLoaded(text) => {
+                self.buffer.set_text(&text);
             }
         }
     }
 }
 
 impl LogsModel {
-    fn reload_logs(&mut self) {
-        // TODO Phase 2: async read with tokio; for now synchronous
-        let paths: &[&str] = match self.source {
-            LogSource::ClamAV => &["/var/log/clamav/clamav.log"],
-            LogSource::FreshClam => &["/var/log/clamav/freshclam.log"],
-            LogSource::All => &[
-                "/var/log/clamav/clamav.log",
-                "/var/log/clamav/freshclam.log",
-            ],
-        };
-        let mut content = String::new();
-        for path in paths {
-            match std::fs::read_to_string(path) {
-                Ok(text) => {
-                    content.push_str(&format!("=== {} ===\n", path));
-                    content.push_str(&text);
-                    content.push('\n');
-                }
-                Err(e) => {
-                    content.push_str(&format!("=== {} (cannot read: {}) ===\n\n", path, e));
+    fn reload_logs(&self, sender: &ComponentSender<Self>) {
+        let source = self.source.clone();
+        let sc = sender.clone();
+        tokio::spawn(async move {
+            let mut content = String::new();
+
+            // Each entry: (file path to try first, journal service names to fall back to)
+            let entries: &[(&str, &[&str])] = match source {
+                LogSource::ClamAV => &[
+                    ("/var/log/clamav/clamav.log", &["clamav", "clamav-daemon", "clamd"] as &[&str]),
+                ],
+                LogSource::FreshClam => &[
+                    ("/var/log/clamav/freshclam.log", &["clamav-freshclam", "freshclamd"] as &[&str]),
+                ],
+                LogSource::All => &[
+                    ("/var/log/clamav/clamav.log",    &["clamav", "clamav-daemon", "clamd"] as &[&str]),
+                    ("/var/log/clamav/freshclam.log", &["clamav-freshclam", "freshclamd"] as &[&str]),
+                ],
+            };
+
+            for (file_path, journal_services) in entries {
+                match tokio::fs::read_to_string(file_path).await {
+                    Ok(text) => {
+                        content.push_str(&format!("=== {file_path} ===\n"));
+                        content.push_str(&text);
+                        content.push('\n');
+                    }
+                    Err(_) => {
+                        let mut found = false;
+                        for svc in *journal_services {
+                            if let Ok(o) = tokio::process::Command::new("journalctl")
+                                .args(["--no-pager", "--output=short-iso",
+                                       &format!("-u{svc}"), "-n", "500"])
+                                .output()
+                                .await
+                            {
+                                let text = String::from_utf8_lossy(&o.stdout);
+                                if !text.trim().is_empty() {
+                                    content.push_str(&format!("=== {svc} (journal) ===\n"));
+                                    content.push_str(&text);
+                                    content.push('\n');
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if !found {
+                            content.push_str(&format!(
+                                "=== {file_path} (no logs available) ===\n\n"
+                            ));
+                        }
+                    }
                 }
             }
-        }
-        self.buffer.set_text(&content);
+
+            sc.input(LogsMsg::ContentLoaded(content));
+        });
     }
 }
