@@ -160,6 +160,8 @@ impl SimpleComponent for AppModel {
     }
 
     fn init(_: Self::Init, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
+        crate::install_bundled_icons();
+
         let overview = OverviewModel::builder()
             .launch(())
             .forward(sender.input_sender(), |out| match out {
