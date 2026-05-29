@@ -4,6 +4,9 @@ A GTK4/libadwaita graphical frontend for [ClamAV](https://www.clamav.net/) on Li
 Manage the ClamAV daemon, run on-demand scans, configure real-time protection, and
 review logs, all from a native GNOME-style interface.
 
+<img width="1725" height="1155" alt="image" src="https://github.com/user-attachments/assets/62e8a92d-d9cd-4edb-8d0c-f5e71d2037a6" />
+
+
 **License:** MIT
 
 ---
