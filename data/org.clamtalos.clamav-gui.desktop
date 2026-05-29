@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=ClamAV GUI
+Comment=Graphical frontend for ClamAV antivirus
+Exec=clamav-gui
+Icon=security-medium
+Type=Application
+Categories=System;Security;
+StartupNotify=true
+Keywords=antivirus;clamav;security;scan;virus;malware;

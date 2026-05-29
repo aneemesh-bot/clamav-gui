@@ -1,13 +1,16 @@
-/// Host-side privileged daemon skeleton.
+/// Privileged orchestrator daemon (`clamav-gui-daemon`).
 ///
-/// This module will become a separate binary (`clamav-gui-daemon`) in
-/// Phase 4. It exposes the `org.clamtalos.ClamAvOrchestrator` D-Bus
-/// service on the system bus and handles all operations requiring root:
+/// Installed as a systemd system service
+/// (`/usr/lib/systemd/system/clamav-gui-daemon.service`) and started with
+/// `systemctl enable --now clamav-gui-daemon`.
 ///
-/// - Starting/stopping clamd and clamonacc via systemd D-Bus
-/// - Writing to /etc/clamav/*.conf (Polkit authorisation required)
+/// Exposes the `org.clamtalos.ClamAvOrchestrator` D-Bus service on the
+/// system bus (policy: `data/org.clamtalos.ClamAvOrchestrator.conf`,
+/// activation: `data/org.clamtalos.ClamAvOrchestrator.service`) and handles
+/// all operations that require root:
+///
+/// - Starting/stopping clamd and clamonacc via systemd
+/// - Writing /etc/clamav/*.conf (Polkit: `data/org.clamtalos.clamav-gui.policy`)
 /// - Moving files into /var/lib/clamav-gui/quarantine/
 ///
-/// The daemon validates every path before acting (no path-traversal).
-///
-/// TODO Phase 4: implement with zbus `#[interface]` macro and Polkit
+/// The actual implementation is in `src/bin/daemon.rs`.

@@ -1,0 +1,18 @@
+[Unit]
+Description=ClamAV GUI Orchestrator Daemon
+Documentation=https://github.com/clamtalos/clamav-gui
+After=dbus.service
+Requires=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.clamtalos.ClamAvOrchestrator
+ExecStart=/usr/lib/clamav-gui/clamav-gui-daemon
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=clamav-gui-daemon
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+post_install() {
+    systemctl daemon-reload
+    echo ""
+    echo "  Enable and start the ClamAV GUI daemon:"
+    echo "    systemctl enable --now clamav-gui-daemon"
+    echo ""
+}
+
+post_upgrade() {
+    systemctl daemon-reload
+    if systemctl is-active --quiet clamav-gui-daemon.service; then
+        systemctl restart clamav-gui-daemon.service
+    fi
+}
+
+post_remove() {
+    if systemctl is-active --quiet clamav-gui-daemon.service; then
+        systemctl stop clamav-gui-daemon.service
+    fi
+    if systemctl is-enabled --quiet clamav-gui-daemon.service 2>/dev/null; then
+        systemctl disable clamav-gui-daemon.service
+    fi
+    systemctl daemon-reload
+}
