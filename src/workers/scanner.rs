@@ -100,7 +100,6 @@ where
         loop {
             if cancel.load(Ordering::Relaxed) {
                 child.kill().await.ok();
-                kill_orphan_scanners().await;
                 on_event(Event::ScanFailed("Scan cancelled".into()));
                 return;
             }

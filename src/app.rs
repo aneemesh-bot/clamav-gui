@@ -202,7 +202,6 @@ impl SimpleComponent for AppModel {
         let settings = SettingsModel::builder()
             .launch(())
             .forward(sender.input_sender(), |out| match out {
-                SettingsOutput::ShowToast(msg) => AppMsg::ShowToast(msg),
                 SettingsOutput::SaveClamdConf(cfg) => AppMsg::SaveClamdConf(cfg),
                 SettingsOutput::SaveFreshclamConf { checks_per_day, mirror, proxy_host, proxy_port } => {
                     AppMsg::SaveFreshclamConf { checks_per_day, mirror, proxy_host, proxy_port }

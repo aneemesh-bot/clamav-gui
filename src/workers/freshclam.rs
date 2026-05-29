@@ -6,6 +6,9 @@ use tokio::sync::mpsc;
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    /// A streamed line of freshclam output. Retained for callers that display
+    /// live update progress; the current relm4 handler ignores the payload.
+    #[allow(dead_code)]
     Line(String),
     Done,
     Failed(String),

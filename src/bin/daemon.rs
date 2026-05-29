@@ -14,6 +14,11 @@ const ACTION_SERVICES: &str = "org.clamtalos.clamav-gui.manage-services";
 const ACTION_QUARANTINE: &str = "org.clamtalos.clamav-gui.quarantine";
 const ACTION_CONFIG: &str = "org.clamtalos.clamav-gui.write-config";
 
+// Source files for `restore_file` must live under this directory so the root
+// daemon cannot be coaxed into relocating arbitrary system files. Must match
+// `quarantine_db::QUARANTINE_DIR` (trailing slash enforces a real descendant).
+const QUARANTINE_PREFIX: &str = "/var/lib/clamav-gui/quarantine/";
+
 // ── Polkit helper ─────────────────────────────────────────────────────────────
 
 async fn polkit_check(
@@ -259,7 +264,7 @@ impl ClamAvOrchestrator {
             .map(|n| n.to_string())
             .unwrap_or_default();
         polkit_check(conn, &sender, ACTION_QUARANTINE).await?;
-        if sig_name.contains('\n') {
+        if sig_name.is_empty() || sig_name.contains(['\n', '\r']) {
             return Err(zbus::fdo::Error::InvalidArgs("Invalid signature name".into()));
         }
         let path = "/var/lib/clamav/clamav-gui.ign2";
@@ -279,6 +284,11 @@ impl ClamAvOrchestrator {
     ) -> zbus::fdo::Result<()> {
         safe_path(quarantine_path)?;
         safe_path(original_path)?;
+        if !quarantine_path.starts_with(QUARANTINE_PREFIX) {
+            return Err(zbus::fdo::Error::InvalidArgs(
+                "quarantine_path must be inside the quarantine directory".into(),
+            ));
+        }
         let sender = header
             .sender()
             .map(|n| n.to_string())

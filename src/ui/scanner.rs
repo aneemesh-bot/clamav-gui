@@ -64,8 +64,6 @@ pub enum ScannerMsg {
     ThreatDetected(String),
     ScanComplete { files: u64, threats: u64 },
     ScanFailed(String),
-    // New messages
-    TotalFiles(u64),
     ThreatAction { idx: usize, action: ThreatAction },
     ThreatActionDone(usize),
     OpenQuickScanSettings,
@@ -75,6 +73,7 @@ pub enum ScannerMsg {
     QuarantineAll,
     RemoveAll,
     ClearResults,
+    KillScanner,
 }
 
 #[relm4::component(pub)]
@@ -227,25 +226,38 @@ impl SimpleComponent for ScannerModel {
                     },
                 },
 
-                gtk::Button {
-                    set_label: "Cancel Scan",
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Horizontal,
+                    set_spacing: 8,
                     set_halign: gtk::Align::End,
-                    add_css_class: "destructive-action",
-                    #[watch]
-                    set_visible: model.state.is_running(),
-                    connect_clicked[sender] => move |_| {
-                        sender.input(ScannerMsg::Cancel);
-                    }
-                },
 
-                gtk::Button {
-                    set_label: "Clear Results",
-                    set_halign: gtk::Align::End,
-                    #[watch]
-                    set_visible: model.state.is_finished(),
-                    connect_clicked[sender] => move |_| {
-                        sender.input(ScannerMsg::ClearResults);
-                    }
+                    gtk::Button {
+                        set_label: "Kill Scanner",
+                        add_css_class: "destructive-action",
+                        #[watch]
+                        set_visible: model.state.is_running() || model.state.is_finished(),
+                        connect_clicked[sender] => move |_| {
+                            sender.input(ScannerMsg::KillScanner);
+                        }
+                    },
+
+                    gtk::Button {
+                        set_label: "Cancel Scan",
+                        #[watch]
+                        set_visible: model.state.is_running(),
+                        connect_clicked[sender] => move |_| {
+                            sender.input(ScannerMsg::Cancel);
+                        }
+                    },
+
+                    gtk::Button {
+                        set_label: "Clear Results",
+                        #[watch]
+                        set_visible: model.state.is_finished(),
+                        connect_clicked[sender] => move |_| {
+                            sender.input(ScannerMsg::ClearResults);
+                        }
+                    },
                 },
             },
 
@@ -421,16 +433,9 @@ impl SimpleComponent for ScannerModel {
                 self.state = ScanState::Idle;
                 self.progress = 0.0;
                 self.current_file.clear();
-                // Eagerly clean up any stray scanner processes; the worker does
-                // the same when it processes the cancel flag, but spawning here
-                // ensures cleanup starts immediately even if the worker is
-                // blocked waiting for the next line of clamdscan output.
-                tokio::spawn(async {
-                    crate::workers::scanner::kill_orphan_scanners().await;
-                });
-            }
-            ScannerMsg::TotalFiles(n) => {
-                self.total_files = Some(n);
+                // Mild cancel: signals the worker to stop and kills only its
+                // direct child process.  No elevated pkexec operations.
+                // Use "Kill Scanner" for a hard stop with orphan cleanup.
             }
             ScannerMsg::FileScanned(path) => {
                 self.files_scanned += 1;
@@ -629,6 +634,24 @@ Tip: For faster scans, increase MaxThreads in clamd.conf.";
                     entry.1 = enabled;
                 }
                 self.save_scan_config();
+            }
+            ScannerMsg::KillScanner => {
+                // Hard stop: perform the same cancel signal as Cancel Scan,
+                // then immediately force-kill all clamdscan/clamd orphans.
+                if self.state.is_running() {
+                    self.user_cancelled = true;
+                    self.restart_attempts = 0;
+                    if let Some(flag) = &self.cancel_flag {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                    self.cancel_flag = None;
+                    self.state = ScanState::Idle;
+                    self.progress = 0.0;
+                    self.current_file.clear();
+                }
+                tokio::spawn(async {
+                    crate::workers::scanner::kill_orphan_scanners().await;
+                });
             }
             ScannerMsg::ClearResults => {
                 self.state = ScanState::Idle;

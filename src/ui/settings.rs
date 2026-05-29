@@ -25,7 +25,6 @@ pub enum ClamdToggleField {
 pub enum SettingsMsg {
     SaveClamdConfig,
     SaveFreshclamConfig,
-    ResetDefaults,
     // clamd toggle tracking
     ClamdToggleChanged(ClamdToggleField, bool),
     // clamd spin tracking
@@ -42,7 +41,6 @@ pub enum SettingsMsg {
 
 #[derive(Debug)]
 pub enum SettingsOutput {
-    ShowToast(String),
     SaveClamdConf(ClamdConfig),
     SaveFreshclamConf {
         checks_per_day: u32,
@@ -317,9 +315,6 @@ impl SimpleComponent for SettingsModel {
                         proxy_port: self.proxy_port,
                     })
                     .ok();
-            }
-            SettingsMsg::ResetDefaults => {
-                self.clamd = ClamdConfig::default();
             }
             SettingsMsg::ClamdToggleChanged(field, v) => {
                 let current = match field {

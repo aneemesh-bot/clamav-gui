@@ -5,7 +5,6 @@ pub struct SetupStatus {
     pub clamd: bool,
     pub clamdscan: bool,
     pub freshclam: bool,
-    pub clamscan: bool,
 }
 
 impl SetupStatus {
@@ -24,8 +23,8 @@ pub async fn check() -> SetupStatus {
             .unwrap_or(false)
     }
 
-    let (clamd, clamdscan, freshclam, clamscan) =
-        tokio::join!(which("clamd"), which("clamdscan"), which("freshclam"), which("clamscan"));
+    let (clamd, clamdscan, freshclam) =
+        tokio::join!(which("clamd"), which("clamdscan"), which("freshclam"));
 
-    SetupStatus { clamd, clamdscan, freshclam, clamscan }
+    SetupStatus { clamd, clamdscan, freshclam }
 }

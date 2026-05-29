@@ -25,15 +25,6 @@ impl DaemonStatus {
         }
     }
 
-    pub fn css_class(&self) -> &'static str {
-        match self {
-            DaemonStatus::Running => "status-ok",
-            DaemonStatus::Stopped => "status-error",
-            DaemonStatus::Unknown => "dim-label",
-            DaemonStatus::Error(_) => "status-error",
-        }
-    }
-
     pub fn status_icon(&self) -> &'static str {
         match self {
             DaemonStatus::Running => "emblem-ok-symbolic",
@@ -97,33 +88,4 @@ impl SystemStatus {
             HealthStatus::AtRisk => "Real-time protection is disabled or threats are unresolved.",
         }
     }
-}
-
-/// Commands sent from the GTK UI thread to Tokio async workers.
-#[derive(Debug, Clone)]
-pub enum AppCommand {
-    CheckDaemonStatus,
-    UpdateSignatures,
-    StartScan(ScanRequest),
-    CancelScan,
-    QuarantineFile(std::path::PathBuf),
-    RestoreFile(std::path::PathBuf),
-}
-
-#[derive(Debug, Clone)]
-pub struct ScanRequest {
-    pub scan_type: crate::components::scan_engine::ScanType,
-}
-
-/// Events emitted by Tokio workers back to the GTK main thread.
-#[derive(Debug, Clone)]
-pub enum AppEvent {
-    DaemonStatusUpdate(SystemStatus),
-    ScanProgress { progress: f64, current_file: String },
-    ThreatDetected(String),
-    ScanComplete { files: u64, threats: u64 },
-    ScanFailed(String),
-    UpdateComplete,
-    UpdateFailed(String),
-    NotificationRequest { summary: String, body: String },
 }

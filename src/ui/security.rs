@@ -38,7 +38,6 @@ pub struct SecurityModel {
 pub enum SecurityMsg {
     StatusChanged(SystemStatus),
     RequestService { target: ServiceTarget, action: ServiceAction },
-    ServiceOpStarted(ServiceTarget),
     ServiceOpDone(ServiceTarget),
     ServiceOpFailed(ServiceTarget, String),
 }
@@ -344,9 +343,6 @@ impl SimpleComponent for SecurityModel {
                 }
                 self.ops.set(&target, true);
                 sender.output(SecurityOutput::ServiceAction { target, action }).ok();
-            }
-            SecurityMsg::ServiceOpStarted(target) => {
-                self.ops.set(&target, true);
             }
             SecurityMsg::ServiceOpDone(target) => {
                 self.ops.set(&target, false);
