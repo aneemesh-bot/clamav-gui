@@ -9,6 +9,7 @@ license=('GPL-2.0-only')
 depends=('clamav' 'gtk4' 'libadwaita' 'polkit')
 makedepends=('rust')
 install="clamav-gui.install"
+options=(strip !debug)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
