@@ -48,7 +48,7 @@ journal and manages services via `systemctl`.
 The package is not yet published to the AUR. Install it locally using `makepkg`:
 
 ```sh
-git clone https://github.com/clamtalos/clamav-gui
+git clone https://github.com/aneemesh-bot/clamav-gui
 cd clamav-gui
 makepkg -si
 ```
@@ -271,7 +271,7 @@ requires Polkit authentication because both files live under `/etc/clamav/`.
 **Build:**
 
 ```sh
-git clone https://github.com/clamtalos/clamav-gui
+git clone https://github.com/aneemesh-bot/clamav-gui
 cd clamav-gui
 cargo build --release
 ```
@@ -372,4 +372,4 @@ file inspection.
 
 ## License
 
-GPL-2.0. See [Cargo.toml](Cargo.toml) for the machine-readable license identifier.
+MIT. See the [LICENSE](LICENSE) file.

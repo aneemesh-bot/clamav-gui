@@ -3,7 +3,7 @@ name = "clamav-gui"
 version = "0.1.0"
 edition = "2021"
 description = "A graphical frontend for ClamAV antivirus on Linux"
-license = "GPL-2.0"
+license = "MIT"
 
 [[bin]]
 name = "clamav-gui"
